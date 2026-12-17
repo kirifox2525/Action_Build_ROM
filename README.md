@@ -1,12 +1,12 @@
-# HyperOS Port for uke
+# HyperOS ROM Port by Kirifox
 
 ## Special thanks to lingqiqi5211, Kyuofox, YuKongA, sekaiacg, SkipM4
 
 ### 使用方法 / Usage
 
 - Download ALL ZIP PACKAGES
-- on windows terminal: copy /b zip00 + zip01 + zip02 + zip03 + zip04 zip
-- on linux or android terminal: cat zip00 zip01 zip02 zip03 zip04 > zip
+- On windows terminal: copy /b zip00 + zip01 + zip02 + zip03 + zip04 zip
+- On linux terminal: cat zip00 zip01 zip02 zip03 zip04 > zip
 
 ### 仅针对国内用户 / FOR CHINESE USER ONLY:
 
