@@ -1,4 +1,4 @@
-# HyperOS ROM Port by Kirifox
+# HyperOS ROM Port for uke by Kirifox
 
 ## Special thanks to lingqiqi5211, Kyuofox, YuKongA, sekaiacg, SkipM4
 
