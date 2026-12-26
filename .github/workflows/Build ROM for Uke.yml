@@ -2,35 +2,35 @@ name: Build ROM for Uke
 on:
   workflow_dispatch:
     inputs:
-      URL:
+      URL:  # 要移植的原厂完整 OTA 下载地址
         description: "移植包下载地址"
         required: true
-      VENDOR_URL:
+      VENDOR_URL:  # 作为底包的 Uke 原厂完整 OTA 下载地址
         description: "底包下载地址"
         required: true
         default: 'https://bkt-sgp-miui-ota-update-alisgp.oss-ap-southeast-1.aliyuncs.com/OS4.0.5.0.XOZCNXM/uke-ota_full-OS4.0.5.0.XOZCNXM-user-17.0-47f71185a5.zip'
-      DECRYPTION:
+      DECRYPTION:  # 是否在构建时去除强制加密
         description: '去除强制加密'
         required: true
         type: boolean
-      PERFECTICON:
+      PERFECTICON:  # 是否启用完美图标
         description: '启用完美图标'
         required: true
         type: boolean
-      DISPLAY_DRIVER:
+      DISPLAY_DRIVER:  # 是否替换显示驱动
         description: '替换显示驱动'
         required: true
         type: boolean
-      ENABLE_ADB:
+      ENABLE_ADB:  # DEBUG 开关：启用 ADB，并在包名中加入 _DEBUG
         description: 'DEBUG'
         required: true
         type: boolean
-      GithubRelease:
+      GithubRelease:  # 是否将刷机包分卷发布到 GitHub Release
         description: "Github Release"
         required: true
         type: boolean
         default: true
-      OneDrive:
+      OneDrive:  # 是否将未分卷的完整刷机包上传到 OneDrive
         description: "OneDrive"
         required: true
         type: boolean
@@ -47,13 +47,17 @@ jobs:
     permissions:
       contents: write
     env:
-      UKE_BUILD_ENV: GITHUB_WORKSPACE,GITHUB_ENV,PORT_URL,BASE_URL,DECRYPTION,PERFECTICON,DISPLAY_DRIVER,ENABLE_ADB,ANDROID_NDK,UKE_BUILD_UTC
-      PORT_URL: ${{ inputs.URL }}
-      BASE_URL: ${{ inputs.VENDOR_URL }}
-      DECRYPTION: ${{ inputs.DECRYPTION }}
-      PERFECTICON: ${{ inputs.PERFECTICON }}
-      DISPLAY_DRIVER: ${{ inputs.DISPLAY_DRIVER }}
-      ENABLE_ADB: ${{ inputs.ENABLE_ADB }}
+      # GITHUB_WORKSPACE：Actions 的工作目录，用于检出仓库和存放构建产物。
+      # GITHUB_ENV：Actions 提供的环境变量文件，写入的变量供同一任务的后续步骤使用。
+      # ANDROID_NDK：已安装的 Android NDK 目录，由准备环境步骤设置。
+      # UKE_BUILD_UTC：下载阶段记录的 Unix 时间戳（秒），后续阶段复用同一构建时间。
+      UKE_BUILD_ENV: GITHUB_WORKSPACE,GITHUB_ENV,PORT_URL,BASE_URL,DECRYPTION,PERFECTICON,DISPLAY_DRIVER,ENABLE_ADB,ANDROID_NDK,UKE_BUILD_UTC  # 各构建阶段通过 sudo 时保留的环境变量名
+      PORT_URL: ${{ inputs.URL }}  # 移植包下载地址
+      BASE_URL: ${{ inputs.VENDOR_URL }}  # Uke 底包下载地址
+      DECRYPTION: ${{ inputs.DECRYPTION }}  # 去除强制加密的开关
+      PERFECTICON: ${{ inputs.PERFECTICON }}  # 完美图标开关
+      DISPLAY_DRIVER: ${{ inputs.DISPLAY_DRIVER }}  # 显示驱动替换开关
+      ENABLE_ADB: ${{ inputs.ENABLE_ADB }}  # DEBUG/ADB 开关
     steps:
       # setup-ndk downloads, extracts, and caches on the root filesystem. Run it
       # before maximize-build-space limits root to root-reserve-mb.
@@ -82,8 +86,8 @@ jobs:
           persist-credentials: false
       - name: 准备所需环境
         env:
-          NDK_PATH: ${{ steps.setup-ndk.outputs.ndk-path }}
-          ONEDRIVE_ENABLED: ${{ inputs.OneDrive }}
+          NDK_PATH: ${{ steps.setup-ndk.outputs.ndk-path }}  # 将 NDK 安装路径写入 ANDROID_NDK，供后续阶段使用
+          ONEDRIVE_ENABLED: ${{ inputs.OneDrive }}  # 仅启用 OneDrive 上传时安装 rclone
         run: |
           printf 'ANDROID_NDK=%s\n' "$NDK_PATH" >> "$GITHUB_ENV"
           sudo timedatectl set-timezone Asia/Shanghai
@@ -119,8 +123,8 @@ jobs:
         uses: ncipollo/release-action@main
         with:
           artifacts: ${{ github.workspace }}/GithubRelease/*
-          name: ${{ env.port_os_version }}
-          tag: ${{ env.port_os_version }}
+          name: ${{ env.port_os_version }}  # Release 标题使用移植包 OS 版本
+          tag: ${{ env.port_os_version }}  # Release 标签使用同一个移植包 OS 版本
           bodyFile: "${{ github.workspace }}/file.log"
           allowUpdates: true
           artifactErrorsFailBuild: true
@@ -128,7 +132,7 @@ jobs:
       - if: ${{ inputs.OneDrive }}
         name: 上传到 OneDrive
         env:
-          RCLONE_CONFIG_B64: ${{ secrets.RCLONE_CONFIG }}
+          RCLONE_CONFIG_B64: ${{ secrets.RCLONE_CONFIG }}  # OneDrive 的 Base64 rclone 配置，从仓库 Secret 读取
         run: |
           : "${rom_name:?Missing ROM package name}" "${RCLONE_CONFIG_B64:?Missing RCLONE_CONFIG secret}"
           test -s "$GITHUB_WORKSPACE/zip/$rom_name"
