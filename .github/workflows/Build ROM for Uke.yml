@@ -39,6 +39,21 @@ on:
 jobs:
   build:
     runs-on: ubuntu-latest
+    # Release uploads for the same ROM version share a tag.
+    concurrency:
+      group: ${{ inputs.GithubRelease && 'uke-android17-release' || github.run_id }}
+      cancel-in-progress: false
+      queue: max
+    permissions:
+      contents: write
+    env:
+      UKE_BUILD_ENV: GITHUB_WORKSPACE,GITHUB_ENV,PORT_URL,BASE_URL,DECRYPTION,PERFECTICON,DISPLAY_DRIVER,ENABLE_ADB,ANDROID_NDK,UKE_BUILD_UTC
+      PORT_URL: ${{ inputs.URL }}
+      BASE_URL: ${{ inputs.VENDOR_URL }}
+      DECRYPTION: ${{ inputs.DECRYPTION }}
+      PERFECTICON: ${{ inputs.PERFECTICON }}
+      DISPLAY_DRIVER: ${{ inputs.DISPLAY_DRIVER }}
+      ENABLE_ADB: ${{ inputs.ENABLE_ADB }}
     steps:
       # setup-ndk downloads, extracts, and caches on the root filesystem. Run it
       # before maximize-build-space limits root to root-reserve-mb.
@@ -64,32 +79,42 @@ jobs:
           repository: kirifox2525/Action_Build_Uke_ROM
           ref: android17
           token: ${{ secrets.PRIVATE_TOKEN }}
+          persist-credentials: false
       - name: 准备所需环境
+        env:
+          NDK_PATH: ${{ steps.setup-ndk.outputs.ndk-path }}
+          ONEDRIVE_ENABLED: ${{ inputs.OneDrive }}
         run: |
+          printf 'ANDROID_NDK=%s\n' "$NDK_PATH" >> "$GITHUB_ENV"
           sudo timedatectl set-timezone Asia/Shanghai
-          sudo apt-get install python3 aria2 p7zip-full zstd
+          sudo apt-get update
+          packages=(python3 aria2 p7zip-full unzip zstd)
+          if [[ "$ONEDRIVE_ENABLED" == true ]]; then packages+=(rclone); fi
+          sudo apt-get install -y "${packages[@]}"
           sudo pip install google protobuf
-      - name: 构建 ROM
+      - name: 下载底包和移植包
+        run: sudo --preserve-env="$UKE_BUILD_ENV" bash "$GITHUB_WORKSPACE/make.sh" download
+      - name: 解包并读取 ROM 信息
+        run: sudo --preserve-env="$UKE_BUILD_ENV" bash "$GITHUB_WORKSPACE/make.sh" unpack
+      - name: 应用 Uke 移植修补
+        run: sudo --preserve-env="$UKE_BUILD_ENV" bash "$GITHUB_WORKSPACE/make.sh" patch
+      - name: 生成 EROFS 分区
+        run: sudo --preserve-env="$UKE_BUILD_ENV" bash "$GITHUB_WORKSPACE/make.sh" partitions
+      - name: 合成 super.img
+        run: sudo --preserve-env="$UKE_BUILD_ENV" bash "$GITHUB_WORKSPACE/make.sh" super
+      - name: 压缩刷机包并计算 MD5
+        run: sudo --preserve-env="$UKE_BUILD_ENV" bash "$GITHUB_WORKSPACE/make.sh" zip
+      - if: ${{ inputs.GithubRelease }}
+        name: 生成 GitHub Release 分卷和说明
         run: |
-          sudo bash "$GITHUB_WORKSPACE"/make.sh \
-            "${{ github.event.inputs.URL }}" \
-            "${{ github.event.inputs.VENDOR_URL }}" \
-            "${{ github.event.inputs.DECRYPTION }}" \
-            "${{ github.event.inputs.PERFECTICON }}" \
-            "$GITHUB_ENV" \
-            "$GITHUB_WORKSPACE" \
-            "${{ steps.setup-ndk.outputs.ndk-path }}" \
-            "${{ github.event.inputs.ENABLE_ADB }}" \
-            "${{ github.event.inputs.DISPLAY_DRIVER }}"
-      - name: 处理 ROM
-        run: |
-          mkdir -p "$GITHUB_WORKSPACE"/GithubRelease
-          cd "$GITHUB_WORKSPACE"/GithubRelease
-          sudo split -b 1536M -d "$GITHUB_WORKSPACE"/zip/${{ env.rom_name }} ${{ env.rom_name }}
-          cd "$GITHUB_WORKSPACE"
-          touch file.log
-          echo -e "移植机型: ${{ env.model }}\n\n底包版本: ${{ env.vendor_os_version }}\n底包安全补丁版本: ${{ env.vendor_security_patch }}\n底包基线版本: ${{ env.origin_base_line}}\n底包vendor基线版本: ${{ env.vendor_base_line}}\n\n移植包版本: ${{ env.port_os_version }}\n移植包安全补丁版本: ${{ env.port_security_patch }}\n移植包基线版本: ${{ env.port_base_line }}" > file.log
-      - if: ${{ github.event.inputs.GithubRelease == 'true' }}
+          : "${rom_name:?Missing ROM package name}"
+          test -s "$GITHUB_WORKSPACE/zip/$rom_name"
+          mkdir -p "$GITHUB_WORKSPACE/GithubRelease"
+          split -b 1536M -d "$GITHUB_WORKSPACE/zip/$rom_name" "$GITHUB_WORKSPACE/GithubRelease/$rom_name"
+          printf '移植机型: %s\n\n底包版本: %s\n底包安全补丁版本: %s\n底包基线版本: %s\n底包vendor基线版本: %s\n\n移植包版本: %s\n移植包安全补丁版本: %s\n移植包基线版本: %s\n\nMD5: %s\n' \
+            "$model" "$vendor_os_version" "$vendor_security_patch" "$origin_base_line" "$vendor_base_line" \
+            "$port_os_version" "$port_security_patch" "$port_base_line" "$MD5" > file.log
+      - if: ${{ inputs.GithubRelease }}
         name: 上传到 Github Release
         uses: ncipollo/release-action@main
         with:
@@ -100,11 +125,16 @@ jobs:
           allowUpdates: true
           artifactErrorsFailBuild: true
           token: ${{ secrets.GITHUB_TOKEN }}
-      - if: ${{ github.event.inputs.OneDrive == 'true' }}
+      - if: ${{ inputs.OneDrive }}
         name: 上传到 OneDrive
+        env:
+          RCLONE_CONFIG_B64: ${{ secrets.RCLONE_CONFIG }}
         run: |
-          sudo -v ; curl https://rclone.org/install.sh | sudo bash
-          mkdir -p ~/.config/rclone/
-          echo ${{ secrets.RCLONE_CONFIG }} > base64.txt
-          base64 --decode base64.txt > ~/.config/rclone/rclone.conf
-          rclone copy -P "$GITHUB_WORKSPACE"/zip/${{ env.rom_name }} od:/HyperOS-Porting
+          : "${rom_name:?Missing ROM package name}" "${RCLONE_CONFIG_B64:?Missing RCLONE_CONFIG secret}"
+          test -s "$GITHUB_WORKSPACE/zip/$rom_name"
+          umask 077
+          cfg=$(mktemp "$RUNNER_TEMP/uke-rclone.XXXXXX")
+          trap 'rm -f -- "$cfg"' EXIT
+          printf '%s' "$RCLONE_CONFIG_B64" | base64 --decode > "$cfg"
+          test -s "$cfg"
+          rclone --config "$cfg" copy -P "$GITHUB_WORKSPACE/zip/$rom_name" od:/HyperOS-Porting
